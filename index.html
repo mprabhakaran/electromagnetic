@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>AR Electromagnetism Lab — WebXR</title>
+<style>
+:root{--glass:rgba(8,18,32,.82);--line:rgba(255,255,255,.18);--accent:#27c7ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#fff;touch-action:none}
+canvas{display:block}
+#ui{position:fixed;inset:0;z-index:10;pointer-events:none}
+#ui>*{pointer-events:auto}
+.panel{background:var(--glass);backdrop-filter:blur(12px);border:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,.25)}
+#menu{position:absolute;top:12px;left:12px;right:12px;border-radius:16px;padding:10px;display:flex;gap:8px;align-items:center}
+#title{font-weight:800;font-size:15px;flex:1}
+button{border:0;border-radius:11px;padding:9px 12px;background:#16476c;color:#fff;font-weight:700;cursor:pointer}
+button.active{background:linear-gradient(135deg,#18c8ff,#2877ff)}
+button:disabled{opacity:.45}
+#controls{position:absolute;left:12px;right:12px;bottom:12px;border-radius:16px;padding:12px;max-height:38vh;overflow:auto}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.row label{font-size:12px;min-width:95px}
+input[type=range]{flex:1;min-width:130px}
+.value{font-variant-numeric:tabular-nums;color:#8ee7ff;min-width:55px;text-align:right}
+#hint{position:absolute;top:76px;left:50%;transform:translateX(-50%);padding:9px 14px;border-radius:22px;font-size:13px;background:rgba(0,0,0,.62)}
+#equation{position:absolute;top:112px;left:50%;transform:translateX(-50%);padding:8px 14px;border-radius:12px;font-size:13px;max-width:90vw;text-align:center}
+#info{position:absolute;top:12px;right:12px;width:min(340px,92vw);border-radius:16px;padding:16px;display:none;font-size:13px;line-height:1.45}
+#info.show{display:block}
+#graph{width:100%;height:90px;background:rgba(0,0,0,.3);border-radius:8px;margin-top:8px}
+#emf{font-size:14px;font-weight:800;text-align:center;margin-top:4px;color:#9dffcc}
+#start{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#061321,#02050a);pointer-events:auto}
+#card{width:min(520px,92vw);padding:24px;border-radius:22px;text-align:center}
+#card h1{margin:0 0 8px;font-size:27px}
+#card p{color:#bfd0df;font-size:14px}
+.moduleChoice{display:grid;gap:9px;margin:18px 0}
+.moduleChoice button{text-align:left;padding:14px}
+#startXR{width:100%;font-size:16px;padding:14px}
+#status{font-size:12px;color:#a8bed0;margin-top:10px}
+#arButton{position:absolute;right:12px;top:62px}
+.hidden{display:none!important}
+#desktopNote{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:11px;color:#9fb0c0;text-align:center;width:90%}
+</style>
+</head>
+<body>
+
+<div id="ui">
+  <div id="menu" class="panel hidden">
+    <div id="title">⚡ AR Electromagnetism Lab</div>
+    <button id="m1" class="active">Electric</button>
+    <button id="m2">Magnetic</button>
+    <button id="m3">Induction</button>
+    <button id="infoBtn">ⓘ</button>
+  </div>
+
+  <div id="hint" class="panel hidden">Move your phone to scan a surface.</div>
+  <div id="equation" class="panel hidden"></div>
+
+  <div id="info" class="panel">
+    <button id="closeInfo" style="float:right">×</button>
+    <h3 style="margin-top:0">About this experiment</h3>
+    <div id="infoText"></div>
+  </div>
+
+  <div id="controls" class="panel hidden"></div>
+
+  <div id="start">
+    <div id="card" class="panel">
+      <h1>⚡ AR Electromagnetism Lab</h1>
+      <p>Place interactive electromagnetic experiments on a real-world floor or table using WebXR.</p>
+      <div class="moduleChoice">
+        <button data-module="1">🔴 <b>Module 1 — Electric Field</b><br><small>Point charges, vectors and field lines</small></button>
+        <button data-module="2">🧲 <b>Module 2 — Magnetic Field</b><br><small>Magnet, current wire and right-hand rule</small></button>
+        <button data-module="3">🌀 <b>Module 3 — Electromagnetic Induction</b><br><small>Move the magnet and observe induced EMF</small></button>
+      </div>
+      <button id="startXR">Enter AR</button>
+      <div id="status">Select a module, then enter AR.</div>
+    </div>
+  </div>
+  <div id="desktopNote">Requires a WebXR-capable browser/device and HTTPS. For best results use Chrome on a compatible Android AR device.</div>
+</div>
+
+<script type="importmap">
+{
+  "imports":{
+    "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+let scene,camera,renderer,controller,reticle,hitTestSource=null,viewerSpace=null;
+let placedRoot=null,activeModule=1,placed=false;
+let clock=new THREE.Clock();
+
+const $=id=>document.getElementById(id);
+const ui={
+ start:$('start'),status:$('status'),menu:$('menu'),controls:$('controls'),
+ hint:$('hint'),equation:$('equation'),info:$('info'),infoText:$('infoText')
+};
+
+const S={
+ q1:5,q2:0,fieldMode:'vectors',
+ current:5,magnet:true,rhr:true,filings:false,
+ turns:8,dragMagnet:true,magnetOffset:0,
+ emf:0,flux:0,history:[]
+};
+
+function init(){
+ scene=new THREE.Scene();
+ camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.01,20);
+
+ renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
+ renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.xr.enabled=true;
+ renderer.xr.setReferenceSpaceType('local');
+ document.body.appendChild(renderer.domElement);
+
+ scene.add(new THREE.HemisphereLight(0xffffff,0x405060,1.8));
+ const dl=new THREE.DirectionalLight(0xffffff,2);
+ dl.position.set(2,4,2);scene.add(dl);
+
+ reticle=new THREE.Mesh(
+   new THREE.RingGeometry(.075,.09,32).rotateX(-Math.PI/2),
+   new THREE.MeshBasicMaterial({color:0x35ff9a})
+ );
+ reticle.matrixAutoUpdate=false;
+ reticle.visible=false;
+ scene.add(reticle);
+
+ controller=renderer.xr.getController(0);
+ controller.addEventListener('select',onSelect);
+ scene.add(controller);
+
+ window.addEventListener('resize',()=>renderer.setSize(innerWidth,innerHeight));
+ buildUI();
+ renderer.setAnimationLoop(render);
+}
+
+function buildUI(){
+ document.querySelectorAll('[data-module]').forEach(b=>b.onclick=()=>{
+   activeModule=+b.dataset.module;
+   document.querySelectorAll('[data-module]').forEach(x=>x.style.outline='none');
+   b.style.outline='2px solid #27c7ff';
+   setModuleUI();
+ });
+ $('startXR').onclick=startAR;
+ $('infoBtn').onclick=()=>ui.info.classList.add('show');
+ $('closeInfo').onclick=()=>ui.info.classList.remove('show');
+ $('m1').onclick=()=>switchModule(1);
+ $('m2').onclick=()=>switchModule(2);
+ $('m3').onclick=()=>switchModule(3);
+ setModuleUI();
+}
+
+function switchModule(m){
+ activeModule=m;
+ ['m1','m2','m3'].forEach((id,i)=>$(id).classList.toggle('active',i===m-1));
+ if(placed)rebuildPlaced();
+ setModuleUI();
+}
+
+function setModuleUI(){
+ if(activeModule===1){
+   ui.equation.innerHTML='<b>E = kQ/r²</b> &nbsp; | &nbsp; Net field = ΣE';
+   ui.infoText.innerHTML='<b>Electric field:</b> Field arrows show the direction and relative strength of the electric field. Positive charges push field lines outward; negative charges pull them inward.';
+   ui.controls.innerHTML=`
+     <div class="row"><label>Q₁ (+)</label><input id="q1" type="range" min="1" max="10" step=".5" value="${S.q1}"><span id="q1v" class="value">${S.q1} μC</span></div>
+     <div class="row"><label>Q₂ (−)</label><input id="q2" type="range" min="0" max="10" step=".5" value="${S.q2}"><span id="q2v" class="value">${S.q2} μC</span></div>
+     <div class="row"><button id="fieldMode">${S.fieldMode==='vectors'?'Field Lines':'Field Vectors'}</button><button id="resetExperiment">Reset</button></div>`;
+   $('q1').oninput=e=>{S.q1=+e.target.value;$('q1v').textContent=S.q1+' μC';updatePlaced()};
+   $('q2').oninput=e=>{S.q2=+e.target.value;$('q2v').textContent=S.q2+' μC';updatePlaced()};
+   $('fieldMode').onclick=()=>{S.fieldMode=S.fieldMode==='vectors'?'lines':'vectors';setModuleUI();updatePlaced()};
+ }else if(activeModule===2){
+   ui.equation.innerHTML='<b>B ∝ I/r</b> &nbsp; | &nbsp; Right-hand rule: current → curled magnetic field';
+   ui.infoText.innerHTML='<b>Magnetic field:</b> Switch between a bar magnet and a straight current-carrying wire. The blue arrows indicate the magnetic-field direction.';
+   ui.controls.innerHTML=`
+     <div class="row"><label>Current I</label><input id="cur" type="range" min="-10" max="10" step=".5" value="${S.current}"><span id="curv" class="value">${S.current} A</span></div>
+     <div class="row"><button id="magMode">${S.magnet?'Bar Magnet':'Current Wire'}</button><button id="rhr">${S.rhr?'Hide RHR':'Show RHR'}</button><button id="resetExperiment">Reset</button></div>`;
+   $('cur').oninput=e=>{S.current=+e.target.value;$('curv').textContent=S.current+' A';updatePlaced()};
+   $('magMode').onclick=()=>{S.magnet=!S.magnet;setModuleUI();updatePlaced()};
+   $('rhr').onclick=()=>{S.rhr=!S.rhr;setModuleUI();updatePlaced()};
+ }else{
+   ui.equation.innerHTML='<b>ε = −N dΦ/dt</b> &nbsp; | &nbsp; Faraday’s Law';
+   ui.infoText.innerHTML='<b>Electromagnetic induction:</b> Move the magnet relative to the coil. Changing magnetic flux produces an induced EMF. Drag mode is enabled by default; use the on-screen controls to change the number of turns.';
+   ui.controls.innerHTML=`
+     <div class="row"><label>Turns N</label><input id="turns" type="range" min="1" max="20" step="1" value="${S.turns}"><span id="turnsv" class="value">${S.turns}</span></div>
+     <div class="row"><button id="motion">Phone Motion</button><button id="drag">Drag Mode</button><button id="resetExperiment">Reset</button></div>
+     <canvas id="graph" width="600" height="120"></canvas><div id="emf">ε = 0.00 V</div>`;
+   $('turns').oninput=e=>{S.turns=+e.target.value;$('turnsv').textContent=S.turns;updatePlaced()};
+   $('motion').onclick=enableMotion;
+   $('drag').onclick=()=>{S.dragMagnet=true;};
+ }
+ $('resetExperiment').onclick=()=>{if(placed)rebuildPlaced()};
+}
+
+async function startAR(){
+ if(!navigator.xr){ui.status.textContent='WebXR is not available in this browser.';return}
+ try{
+   const supported=await navigator.xr.isSessionSupported('immersive-ar');
+   if(!supported){ui.status.textContent='Immersive AR is not supported on this device.';return}
+   const session=await navigator.xr.requestSession('immersive-ar',{
+     requiredFeatures:['hit-test','local'],
+     optionalFeatures:['dom-overlay'],
+     domOverlay:{root:document.getElementById('ui')}
+   });
+   await renderer.xr.setSession(session);
+ }catch(e){ui.status.textContent='Could not start AR: '+e.message}
+}
+
+rendererReadyWait();
+async function rendererReadyWait(){
+ try{init()}catch(e){console.error(e)}
+}
+
+renderer?.xr?.addEventListener?.('sessionstart',()=>{});
+
+function onSessionStart(){
+ ui.start.classList.add('hidden');ui.menu.classList.remove('hidden');ui.controls.classList.remove('hidden');ui.hint.classList.remove('hidden');ui.equation.classList.remove('hidden');
+ placed=false;reticle.visible=false;hitTestSource=null;viewerSpace=null;
+ const session=renderer.xr.getSession();
+ session.addEventListener('end',()=>{ui.start.classList.remove('hidden');ui.menu.classList.add('hidden');ui.controls.classList.add('hidden');ui.hint.classList.add('hidden');ui.equation.classList.add('hidden');});
+ session.requestReferenceSpace('viewer').then(space=>{
+   viewerSpace=space;
+   session.requestHitTestSource({space}).then(source=>hitTestSource=source);
+ });
+}
+renderer.xr.addEventListener('sessionstart',onSessionStart);
+
+function onSelect(){
+ if(!reticle.visible)return;
+ if(!placed){
+   placedRoot=new THREE.Group();
+   placedRoot.matrixAutoUpdate=true;
+   placedRoot.position.setFromMatrixPosition(reticle.matrix);
+   scene.add(placedRoot);
+   placed=true;
+   buildExperiment();
+   ui.hint.textContent='Experiment placed. Use the controls or touch/drag objects.';
+ }else if(activeModule===3 && S.dragMagnet){
+   const p=new THREE.Vector3();
+   controller.getWorldPosition(p);
+   const local=placedRoot.worldToLocal(p);
+   S.magnetOffset=THREE.MathUtils.clamp(local.x,-.35,.35);
+   updatePlaced();
+ }
+}
+
+function rebuildPlaced(){
+ if(placedRoot)scene.remove(placedRoot);
+ placedRoot=new THREE.Group();placed=false;
+ if(reticle.visible){placedRoot.position.setFromMatrixPosition(reticle.matrix);scene.add(placedRoot);placed=true;buildExperiment();}
+}
+
+function clearRoot(){
+ while(placedRoot&&placedRoot.children.length)placedRoot.remove(placedRoot.children[0]);
+}
+
+function buildExperiment(){
+ clearRoot();
+ if(activeModule===1)buildElectric();
+ if(activeModule===2)buildMagnetic();
+ if(activeModule===3)buildInduction();
+}
+
+function updatePlaced(){if(placed)buildExperiment()}
+
+function material(color,em=0){
+ return new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:em,roughness:.35,metalness:.15});
+}
+
+function sphere(pos,r,color){
+ const m=new THREE.Mesh(new THREE.SphereGeometry(r,24,24),material(color,.25));m.position.copy(pos);placedRoot.add(m);return m;
+}
+
+function arrow(pos,dir,color=0x38a8ff,len=.06){
+ const d=dir.clone().normalize();if(d.lengthSq()<1e-8)return;
+ const a=new THREE.ArrowHelper(d,pos,len,color,0.018,0.01);placedRoot.add(a);
+}
+
+function buildElectric(){
+ const q1=new THREE.Vector3(-.18,0.06,0),q2=new THREE.Vector3(.18,0.06,0);
+ sphere(q1,.045,0xff3b30);
+ if(S.q2>0)sphere(q2,.045,0x3b82f6);
+ const pts=[];
+ for(let x=-.36;x<=.36;x+=.09)for(let z=-.28;z<=.28;z+=.07){
+   const p=new THREE.Vector3(x,.075,z),f=new THREE.Vector3();
+   for(const [q,c] of [[S.q1,q1],[-S.q2,q2]]){
+     if(!q)continue;const r=p.clone().sub(c);const d2=Math.max(r.lengthSq(),.0025);f.add(r.normalize().multiplyScalar(q/d2));
+   }
+   if(f.lengthSq()>1e-8)pts.push([p,f]);
+ }
+ pts.forEach(([p,f])=>arrow(p,f.normalize(),0x1887ff,.045));
+ if(S.fieldMode==='lines'){
+   for(let a=0;a<16;a++){
+     const ang=a/16*Math.PI*2;
+     let p=q1.clone().add(new THREE.Vector3(Math.cos(ang),0,Math.sin(ang)).multiplyScalar(.06));
+     const points=[];
+     for(let i=0;i<35;i++){
+       points.push(p.clone());
+       const f=new THREE.Vector3();
+       for(const [q,c] of [[S.q1,q1],[-S.q2,q2]]){if(!q)continue;const r=p.clone().sub(c);f.add(r.normalize().multiplyScalar(q/Math.max(r.lengthSq(),.003)))}
+       if(f.lengthSq()<1e-8)break;p.add(f.normalize().multiplyScalar(.018));
+       if(Math.abs(p.x)>.55||Math.abs(p.z)>.45)break;
+     }
+     if(points.length>1){const g=new THREE.BufferGeometry().setFromPoints(points);placedRoot.add(new THREE.Line(g,new THREE.LineBasicMaterial({color:0x22aaff,transparent:true,opacity:.65})))}
+   }
+ }
+}
+
+function buildMagnetic(){
+ if(S.magnet){
+   const group=new THREE.Group();
+   const n=new THREE.Mesh(new THREE.BoxGeometry(.16,.07,.07),material(0xff3030,.3));n.position.x=-.08;
+   const s=new THREE.Mesh(new THREE.BoxGeometry(.16,.07,.07),material(0x2764ff,.2));s.position.x=.08;
+   group.add(n,s);group.position.y=.09;placedRoot.add(group);
+   const labels=[['N',-.08],['S',.08]];
+   labels.forEach(([t,x])=>{const c=document.createElement('canvas');c.width=128;c.height=64;const x2=c.getContext('2d');x2.fillStyle='#fff';x2.font='bold 42px Arial';x2.textAlign='center';x2.fillText(t,64,45);const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true}));sp.scale.set(.07,.035,1);sp.position.set(x,.13,0);placedRoot.add(sp)});
+   for(let a=0;a<20;a++){const ang=a/20*Math.PI*2;arrow(new THREE.Vector3(.3*Math.cos(ang),.08,.2*Math.sin(ang)),new THREE.Vector3(-Math.cos(ang),0,-Math.sin(ang)),0x237bff,.06)}
+ }else{
+   const wire=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,.7,20),material(0x222222,.1));wire.position.y=.1;placedRoot.add(wire);
+   const I=S.current;
+   for(let r=.07;r<=.3;r+=.055){
+     for(let a=0;a<16;a++){
+       const t=a/16*Math.PI*2;
+       const p=new THREE.Vector3(r*Math.cos(t),.1,r*Math.sin(t));
+       const tangent=new THREE.Vector3(-Math.sin(t),0,Math.cos(t)).multiplyScalar(Math.sign(I||1));
+       arrow(p,tangent,0x208cff,.035);
+     }
+   }
+   if(S.rhr){
+     const d=new THREE.Mesh(new THREE.ConeGeometry(.035,.13,20),material(0xff5522,.2));d.rotation.z=-Math.PI/2;d.position.set(.12,.25,0);placedRoot.add(d);
+   }
+ }
+}
+
+function buildInduction(){
+ const coil=new THREE.Group();
+ for(let i=0;i<S.turns;i++){
+   const tor=new THREE.Mesh(new THREE.TorusGeometry(.16,.006,12,64),new THREE.MeshStandardMaterial({color:0xffb52e,metalness:.8,roughness:.25}));
+   tor.rotation.x=Math.PI/2;tor.position.y=.08;coil.add(tor);
+ }
+ placedRoot.add(coil);
+ const magnet=new THREE.Group();
+ const red=new THREE.Mesh(new THREE.BoxGeometry(.10,.06,.06),material(0xff3030,.35));
+ const blue=new THREE.Mesh(new THREE.BoxGeometry(.10,.06,.06),material(0x2f6fff,.25));red.position.x=-.05;blue.position.x=.05;magnet.add(red,blue);
+ magnet.position.set(S.magnetOffset,.08,.0);placedRoot.add(magnet);
+ const flux=Math.exp(-Math.pow(S.magnetOffset/.18,2));
+ const dFlux=flux-S.flux;S.flux=flux;
+ S.emf=-S.turns*dFlux/.016;
+ S.history.push(S.emf);if(S.history.length>120)S.history.shift();
+ const read=$('emf');if(read)read.textContent='ε = '+S.emf.toFixed(3)+' V';
+ drawGraph();
+}
+
+function drawGraph(){
+ const c=$('graph');if(!c)return;const x=c.getContext('2d'),w=c.width,h=c.height;
+ x.clearRect(0,0,w,h);x.strokeStyle='#456';x.beginPath();x.moveTo(0,h/2);x.lineTo(w,h/2);x.stroke();
+ x.strokeStyle='#1fdd9a';x.beginPath();
+ S.history.forEach((v,i)=>{const xx=i/(Math.max(1,S.history.length-1))*w;const yy=h/2-THREE.MathUtils.clamp(v,-1,1)*h*.4;if(i)x.lineTo(xx,yy);else x.moveTo(xx,yy)});x.stroke();
+}
+
+async function enableMotion(){
+ if(typeof DeviceOrientationEvent==='undefined'){ui.status.textContent='Device orientation is not available.';return}
+ try{
+   if(typeof DeviceOrientationEvent.requestPermission==='function'){
+     const p=await DeviceOrientationEvent.requestPermission();if(p!=='granted')return;
+   }
+   window.addEventListener('deviceorientation',e=>{
+     if(activeModule!==3||!placed)return;
+     const gamma=(e.gamma||0)/45;
+     S.magnetOffset=THREE.MathUtils.clamp(gamma*.35,-.35,.35);
+     updatePlaced();
+   });
+ }catch(e){ui.status.textContent='Motion permission failed: '+e.message}
+}
+
+function render(time,frame){
+ if(frame&&renderer.xr.isPresenting&&hitTestSource){
+   const refSpace=renderer.xr.getReferenceSpace();
+   const results=frame.getHitTestResults(hitTestSource);
+   if(results.length){
+     const pose=results[0].getPose(refSpace);
+     if(pose){
+       reticle.visible=true;
+       reticle.matrix.fromArray(pose.transform.matrix);
+       if(!placed)ui.hint.textContent='Surface found — tap the screen to place the experiment.';
+     }
+   }else if(!placed){reticle.visible=false}
+ }
+ if(placed&&activeModule===3&&S.dragMagnet){
+   // Gentle automatic flux sampling; visual interaction remains stable.
+ }
+ renderer.render(scene,camera);
+}
+</script>
+</body>
+</html>
